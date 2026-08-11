@@ -1,7 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ChangeEvent } from "react";
 import * as XLSX from "xlsx";
+
+const scenarioNames = ["Downside", "Base", "Upside"] as const;
+type ScenarioName = (typeof scenarioNames)[number];
 
 type Inputs = {
   revenue: number;
@@ -11,30 +14,87 @@ type Inputs = {
   royalty: number;
 };
 
-const presets: Record<string, Inputs> = {
-  Downside: { revenue: 6, capex: 20, cogs: 34, rent: 0.9, royalty: 6 },
-  Base: { revenue: 8, capex: 20, cogs: 32, rent: 0.9, royalty: 6 },
-  Upside: { revenue: 10, capex: 20, cogs: 31, rent: 0.9, royalty: 6 },
+type VariableCostAssumptions = {
+  packagingRate: number;
+  localMarketingRate: number;
 };
 
-const ramp = [0.6, 0.7, 0.8, 0.9, 0.95, 1, 1, 1, 1, 1, 1, 1];
-const brandName = "FreshBrew QSR";
-const operatingAssumptions = {
-  packagingRate: 0.05,
-  localMarketingRate: 0.03,
-  payroll: 1.25,
-  utilities: 0.25,
-  maintenance: 0.08,
-  administration: 0.1,
+type FixedCostAssumptions = {
+  payroll: number;
+  utilities: number;
+  maintenance: number;
+  administration: number;
 };
+
+type BrandConfig = {
+  category: string;
+  dataStatus: "Illustrative model" | "Demo data";
+  variableCosts: VariableCostAssumptions;
+  fixedCosts: FixedCostAssumptions;
+  presets: Record<ScenarioName, Inputs>;
+};
+
+const brandConfigs = {
+  "FreshBrew QSR": {
+    category: "QSR coffee franchise",
+    dataStatus: "Illustrative model",
+    variableCosts: { packagingRate: 0.05, localMarketingRate: 0.03 },
+    fixedCosts: { payroll: 1.25, utilities: 0.25, maintenance: 0.08, administration: 0.1 },
+    presets: {
+      Downside: { revenue: 6, capex: 20, cogs: 34, rent: 0.9, royalty: 6 },
+      Base: { revenue: 8, capex: 20, cogs: 32, rent: 0.9, royalty: 6 },
+      Upside: { revenue: 10, capex: 20, cogs: 31, rent: 0.9, royalty: 6 },
+    },
+  },
+  "UrbanFit Gym": {
+    category: "Boutique fitness",
+    dataStatus: "Demo data",
+    variableCosts: { packagingRate: 0.02, localMarketingRate: 0.04 },
+    fixedCosts: { payroll: 1.8, utilities: 0.35, maintenance: 0.18, administration: 0.16 },
+    presets: {
+      Downside: { revenue: 8, capex: 34, cogs: 30, rent: 1.4, royalty: 7 },
+      Base: { revenue: 11, capex: 32, cogs: 26, rent: 1.3, royalty: 6.5 },
+      Upside: { revenue: 13.5, capex: 31, cogs: 24, rent: 1.2, royalty: 6 },
+    },
+  },
+  "VoltCare EV Service": {
+    category: "EV service center",
+    dataStatus: "Demo data",
+    variableCosts: { packagingRate: 0.025, localMarketingRate: 0.035 },
+    fixedCosts: { payroll: 1.6, utilities: 0.45, maintenance: 0.22, administration: 0.18 },
+    presets: {
+      Downside: { revenue: 9, capex: 38, cogs: 42, rent: 1.2, royalty: 6 },
+      Base: { revenue: 12.5, capex: 36, cogs: 38, rent: 1.1, royalty: 5 },
+      Upside: { revenue: 14, capex: 35, cogs: 35, rent: 1, royalty: 4.5 },
+    },
+  },
+  "StyleNest Fashion": {
+    category: "Fashion retail",
+    dataStatus: "Demo data",
+    variableCosts: { packagingRate: 0.04, localMarketingRate: 0.035 },
+    fixedCosts: { payroll: 1.1, utilities: 0.2, maintenance: 0.08, administration: 0.12 },
+    presets: {
+      Downside: { revenue: 6.5, capex: 19, cogs: 46, rent: 1.1, royalty: 6.5 },
+      Base: { revenue: 9, capex: 18, cogs: 42, rent: 1, royalty: 5.5 },
+      Upside: { revenue: 12, capex: 17, cogs: 39, rent: 0.9, royalty: 5 },
+    },
+  },
+} satisfies Record<string, BrandConfig>;
+
+type BrandName = keyof typeof brandConfigs;
+type SelectedScenario = ScenarioName | "Custom";
+
+const brandNames = Object.keys(brandConfigs) as BrandName[];
+const defaultBrandName: BrandName = "FreshBrew QSR";
+const ramp = [0.6, 0.7, 0.8, 0.9, 0.95, 1, 1, 1, 1, 1, 1, 1];
 const moneyFormat = '₹#,##0.00"L";-₹#,##0.00"L"';
 const percentFormat = "0.0%";
 const formatLakh = (value: number) => `₹${value.toFixed(2)}L`;
 const formatPct = (value: number) => `${(value * 100).toFixed(1)}%`;
 
-function calculate(inputs: Inputs) {
-  const variableRate = inputs.cogs / 100 + operatingAssumptions.packagingRate + operatingAssumptions.localMarketingRate + inputs.royalty / 100;
-  const fixed = operatingAssumptions.payroll + inputs.rent + operatingAssumptions.utilities + operatingAssumptions.maintenance + operatingAssumptions.administration;
+function calculate(inputs: Inputs, brand: BrandConfig) {
+  const variableRate = inputs.cogs / 100 + brand.variableCosts.packagingRate + brand.variableCosts.localMarketingRate + inputs.royalty / 100;
+  const fixed = brand.fixedCosts.payroll + inputs.rent + brand.fixedCosts.utilities + brand.fixedCosts.maintenance + brand.fixedCosts.administration;
   let monthlyCumulative = -inputs.capex;
   const monthly = ramp.map((factor, index) => {
     const revenue = inputs.revenue * factor;
@@ -73,13 +133,15 @@ function formatCells(sheet: XLSX.WorkSheet, cells: string[], format: string) {
   });
 }
 
-function createRoiWorkbook(inputs: Inputs, scenario: string, result: ReturnType<typeof calculate>) {
+function createRoiWorkbook(inputs: Inputs, scenario: SelectedScenario, result: ReturnType<typeof calculate>, brandName: BrandName, brand: BrandConfig) {
   const workbook = XLSX.utils.book_new();
   const profitable = result.matureEbitda > 0;
 
   const executiveSummary = createSheet([
     ["Metric", "Value"],
     ["Brand", brandName],
+    ["Category", brand.category],
+    ["Data status", brand.dataStatus],
     ["Selected scenario", scenario],
     ["Year 1 revenue", result.yearOneRevenue],
     ["Year 1 EBITDA", result.yearOneEbitda],
@@ -89,10 +151,10 @@ function createRoiWorkbook(inputs: Inputs, scenario: string, result: ReturnType<
     ["Three-year net cash", result.threeYearCash],
     ["Mature monthly EBITDA", result.matureEbitda],
   ], [30, 24]);
-  formatCells(executiveSummary, ["B4", "B5", "B9", "B10"], moneyFormat);
-  formatCells(executiveSummary, ["B6"], percentFormat);
-  if (typeof executiveSummary.B7?.v === "number") formatCells(executiveSummary, ["B7"], '0 "months"');
-  if (typeof executiveSummary.B8?.v === "number") formatCells(executiveSummary, ["B8"], percentFormat);
+  formatCells(executiveSummary, ["B6", "B7", "B11", "B12"], moneyFormat);
+  formatCells(executiveSummary, ["B8"], percentFormat);
+  if (typeof executiveSummary.B9?.v === "number") formatCells(executiveSummary, ["B9"], '0 "months"');
+  if (typeof executiveSummary.B10?.v === "number") formatCells(executiveSummary, ["B10"], percentFormat);
 
   const assumptions = createSheet([
     ["Assumption", "Value"],
@@ -101,12 +163,12 @@ function createRoiWorkbook(inputs: Inputs, scenario: string, result: ReturnType<
     ["COGS percentage", inputs.cogs / 100],
     ["Monthly rent", inputs.rent],
     ["Franchise royalty", inputs.royalty / 100],
-    ["Packaging percentage", operatingAssumptions.packagingRate],
-    ["Local marketing percentage", operatingAssumptions.localMarketingRate],
-    ["Payroll", operatingAssumptions.payroll],
-    ["Utilities", operatingAssumptions.utilities],
-    ["Maintenance", operatingAssumptions.maintenance],
-    ["Administration costs", operatingAssumptions.administration],
+    ["Packaging percentage", brand.variableCosts.packagingRate],
+    ["Local marketing percentage", brand.variableCosts.localMarketingRate],
+    ["Payroll", brand.fixedCosts.payroll],
+    ["Utilities", brand.fixedCosts.utilities],
+    ["Maintenance", brand.fixedCosts.maintenance],
+    ["Administration costs", brand.fixedCosts.administration],
   ], [32, 18]);
   formatCells(assumptions, ["B2", "B3", "B5", "B9", "B10", "B11", "B12"], moneyFormat);
   formatCells(assumptions, ["B4", "B6", "B7", "B8"], percentFormat);
@@ -134,8 +196,12 @@ function createRoiWorkbook(inputs: Inputs, scenario: string, result: ReturnType<
   return workbook;
 }
 
-function filenameScenario(scenario: string) {
-  return scenario.replace(/[^a-z0-9_-]+/gi, "_") || "Custom";
+function sanitizeFilenamePart(value: string) {
+  return value.trim().replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "") || "Model";
+}
+
+function getInitials(name: string) {
+  return name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase();
 }
 
 function Metric({ label, value, helper, tone = "blue" }: { label: string; value: string; helper: string; tone?: "blue" | "green" | "amber" | "red" }) {
@@ -159,17 +225,30 @@ function Slider({ label, value, min, max, step, suffix, onChange }: { label: str
 }
 
 export default function Home() {
-  const [inputs, setInputs] = useState<Inputs>(presets.Base);
-  const [scenario, setScenario] = useState("Base");
+  const [selectedBrandName, setSelectedBrandName] = useState<BrandName>(defaultBrandName);
+  const [inputs, setInputs] = useState<Inputs>(brandConfigs[defaultBrandName].presets.Base);
+  const [scenario, setScenario] = useState<SelectedScenario>("Base");
   const [exportError, setExportError] = useState<string | null>(null);
-  const result = useMemo(() => calculate(inputs), [inputs]);
+  const selectedBrand = brandConfigs[selectedBrandName];
+  const result = useMemo(() => calculate(inputs, selectedBrand), [inputs, selectedBrand]);
+  const baseResult = useMemo(() => calculate(selectedBrand.presets.Base, selectedBrand), [selectedBrand]);
   const maxAbsCash = Math.max(...result.cashCurve.map((item) => Math.abs(item.cumulative)), 1);
   const points = result.cashCurve.map((item, index) => `${(index / 36) * 100},${50 - (item.cumulative / maxAbsCash) * 42}`).join(" ");
   const profitable = result.matureEbitda > 0;
+  const isDemoBrand = selectedBrand.dataStatus === "Demo data";
 
-  function applyPreset(name: string) {
+  function applyPreset(name: ScenarioName) {
     setScenario(name);
-    setInputs(presets[name]);
+    setInputs(selectedBrand.presets[name]);
+    setExportError(null);
+  }
+
+  function selectBrand(event: ChangeEvent<HTMLSelectElement>) {
+    const nextBrandName = event.target.value as BrandName;
+    setSelectedBrandName(nextBrandName);
+    setScenario("Base");
+    setInputs(brandConfigs[nextBrandName].presets.Base);
+    setExportError(null);
   }
 
   function update(key: keyof Inputs, value: number) {
@@ -180,7 +259,7 @@ export default function Home() {
   function exportExcel() {
     try {
       setExportError(null);
-      const workbook = createRoiWorkbook(inputs, scenario, result);
+      const workbook = createRoiWorkbook(inputs, scenario, result, selectedBrandName, selectedBrand);
       const workbookData = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
       const blob = new Blob([workbookData], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       if (blob.size === 0) throw new Error("Generated workbook is empty");
@@ -188,7 +267,7 @@ export default function Home() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `FreshBrew_ROI_Model_${filenameScenario(scenario)}.xlsx`;
+      link.download = `${sanitizeFilenamePart(selectedBrandName)}_ROI_Model_${sanitizeFilenamePart(scenario)}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -203,24 +282,34 @@ export default function Home() {
       <section className="workspace">
         <header className="topbar">
           <div className="brand-mark"><span>S</span><div><strong>Scale100x</strong><small>Franchise OS</small></div></div>
-          <div className="brand-context"><small>ACTIVE BRAND</small><strong>{brandName} <span>{scenario} model</span></strong></div>
+          <div className="brand-context">
+            <label className="brand-select-label" htmlFor="active-brand">ACTIVE BRAND</label>
+            <div className="brand-selector-row">
+              <select id="active-brand" className="brand-select" value={selectedBrandName} onChange={selectBrand} aria-describedby="brand-data-status">
+                {brandNames.map((name) => (
+                  <option key={name} value={name}>{name}{brandConfigs[name].dataStatus === "Demo data" ? " (Demo data)" : ""}</option>
+                ))}
+              </select>
+              <span id="brand-data-status" className={`data-pill ${isDemoBrand ? "demo" : ""}`}>{selectedBrand.category}{isDemoBrand ? " • Demo data" : ""}</span>
+            </div>
+          </div>
           <div className="topbar-actions">
             <button className="ghost-button" onClick={exportExcel}>Export Excel</button>
             {exportError && <span className="export-error" role="alert">{exportError}</span>}
           </div>
-          <div className="avatar">FB</div>
+          <div className="avatar">{getInitials(selectedBrandName)}</div>
         </header>
 
         <div className="content" id="overview">
           <div className="page-heading">
-            <div><p className="eyebrow">AI FRANCHISE MODEL & ROI ENGINE</p><h1>ROI Intelligence</h1><p>Stress-test unit economics before approving a franchise location.</p></div>
+            <div><p className="eyebrow">AI FRANCHISE MODEL & ROI ENGINE</p><h1>ROI Intelligence</h1><p>Stress-test {selectedBrand.category.toLowerCase()} unit economics before approving a franchise location.</p></div>
             <div className="scenario-control" id="sensitivity">
-              {Object.keys(presets).map((name) => <button key={name} className={scenario === name ? "selected" : ""} onClick={() => applyPreset(name)}>{name}</button>)}
+              {scenarioNames.map((name) => <button key={name} className={scenario === name ? "selected" : ""} onClick={() => applyPreset(name)}>{name}</button>)}
               {scenario === "Custom" && <button className="selected">Custom</button>}
             </div>
           </div>
 
-          <div className="model-notice"><span>Illustrative model</span> FreshBrew and Scale100x commercial data were not supplied. Validate all assumptions before investment approval.</div>
+          <div className="model-notice"><span>{selectedBrand.dataStatus}</span> {selectedBrandName} {isDemoBrand ? "uses demo assumptions only" : "and Scale100x commercial data were not supplied"}. Validate all assumptions before investment approval.</div>
 
           <section className="metrics" aria-label="Key ROI metrics">
             <Metric label="Year 1 revenue" value={formatLakh(result.yearOneRevenue)} helper={`${formatLakh(inputs.revenue)} mature monthly run-rate`} />
@@ -233,10 +322,10 @@ export default function Home() {
             <section className="panel assumptions-panel" id="assumptions">
               <div className="panel-heading"><div><p className="eyebrow">LIVE MODEL</p><h2>Assumption controls</h2></div></div>
               <div className="slider-stack">
-                <Slider label="Mature monthly revenue" value={inputs.revenue} min={4} max={14} step={0.5} suffix="₹L" onChange={(value) => update("revenue", value)} />
-                <Slider label="Initial outlet investment" value={inputs.capex} min={10} max={40} step={1} suffix="₹L" onChange={(value) => update("capex", value)} />
-                <Slider label="COGS" value={inputs.cogs} min={24} max={42} step={1} suffix="%" onChange={(value) => update("cogs", value)} />
-                <Slider label="Monthly rent" value={inputs.rent} min={0.4} max={2} step={0.1} suffix="₹L" onChange={(value) => update("rent", value)} />
+                <Slider label="Mature monthly revenue" value={inputs.revenue} min={4} max={16} step={0.5} suffix="₹L" onChange={(value) => update("revenue", value)} />
+                <Slider label="Initial outlet investment" value={inputs.capex} min={10} max={45} step={1} suffix="₹L" onChange={(value) => update("capex", value)} />
+                <Slider label="COGS" value={inputs.cogs} min={15} max={55} step={1} suffix="%" onChange={(value) => update("cogs", value)} />
+                <Slider label="Monthly rent" value={inputs.rent} min={0.4} max={2.5} step={0.1} suffix="₹L" onChange={(value) => update("rent", value)} />
                 <Slider label="Franchise royalty" value={inputs.royalty} min={0} max={12} step={0.5} suffix="%" onChange={(value) => update("royalty", value)} />
               </div>
               <div className="formula-note"><span>Formula</span> EBITDA = Revenue − variable costs − ₹{result.fixed.toFixed(2)}L fixed monthly costs</div>
@@ -262,7 +351,7 @@ export default function Home() {
               <div className="panel-heading"><div><p className="eyebrow">UNIT ECONOMICS</p><h2>Mature month P&amp;L</h2></div><span className="mono">₹ LAKH</span></div>
               <div className="pnl-row"><span>Revenue</span><b>{formatLakh(inputs.revenue)}</b><i className="bar blue" style={{ width: "100%" }} /></div>
               <div className="pnl-row"><span>COGS</span><b>({formatLakh(inputs.revenue * inputs.cogs / 100)})</b><i className="bar amber" style={{ width: `${inputs.cogs}%` }} /></div>
-              <div className="pnl-row"><span>Other variable costs</span><b>({formatLakh(inputs.revenue * (0.08 + inputs.royalty / 100))})</b><i className="bar amber" style={{ width: `${(0.08 + inputs.royalty / 100) * 100}%` }} /></div>
+              <div className="pnl-row"><span>Other variable costs</span><b>({formatLakh(inputs.revenue * (selectedBrand.variableCosts.packagingRate + selectedBrand.variableCosts.localMarketingRate + inputs.royalty / 100))})</b><i className="bar amber" style={{ width: `${(selectedBrand.variableCosts.packagingRate + selectedBrand.variableCosts.localMarketingRate + inputs.royalty / 100) * 100}%` }} /></div>
               <div className="pnl-row"><span>Fixed operating costs</span><b>({formatLakh(result.fixed)})</b><i className="bar amber" style={{ width: `${Math.min(100, result.fixed / inputs.revenue * 100)}%` }} /></div>
               <div className="pnl-row total"><span>EBITDA</span><b>{formatLakh(result.matureEbitda)}</b><i className={`bar ${profitable ? "green" : "red"}`} style={{ width: `${Math.min(100, Math.abs(result.matureEbitda / inputs.revenue * 100))}%` }} /></div>
             </section>
@@ -271,11 +360,11 @@ export default function Home() {
               <div className="panel-heading"><div><p className="eyebrow">AI-GENERATED • REVIEW REQUIRED</p><h2>Decision intelligence</h2></div><span className="ai-badge">AI</span></div>
               <article className="insight opportunity"><span>OPPORTUNITY</span><p>{result.payback && result.payback <= 18 ? `The model crosses cash payback in Month ${result.payback}, inside an 18-month screening threshold.` : "The current assumptions do not meet an 18-month capital-recovery threshold."}</p></article>
               <article className="insight risk"><span>RISK</span><p>{inputs.rent / inputs.revenue > 0.12 ? `Rent is ${formatPct(inputs.rent / inputs.revenue)} of mature revenue. Negotiate occupancy cost or require stronger throughput evidence.` : `Month 1 EBITDA is ${formatLakh(result.monthly[0].ebitda)}; weak opening execution would extend payback materially.`}</p></article>
-              <article className="insight benchmark"><span>BENCHMARK</span><p>At ₹8L revenue, the base case generates a 21.7% mature EBITDA margin. Treat this as an internal benchmark until source-backed peer data is loaded.</p></article>
+              <article className="insight benchmark"><span>BENCHMARK</span><p>At {formatLakh(selectedBrand.presets.Base.revenue)} revenue, the {selectedBrandName} base case generates a {formatPct(baseResult.matureEbitda / selectedBrand.presets.Base.revenue)} mature EBITDA margin. Treat this as {isDemoBrand ? "demo data" : "an internal benchmark"} until source-backed peer data is loaded.</p></article>
             </section>
           </div>
 
-          <footer className="prototype-footer"><span>FreshBrew ROI model • Candidate prototype</span><span>Deterministic calculations + AI narrative layer</span><span>Last recalculated: live</span></footer>
+          <footer className="prototype-footer"><span>{selectedBrandName} ROI model • {selectedBrand.category}</span><span>Deterministic calculations + AI narrative layer</span><span>Last recalculated: live</span></footer>
         </div>
       </section>
     </main>
