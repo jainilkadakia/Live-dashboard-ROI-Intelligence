@@ -5,119 +5,285 @@ import * as XLSX from "xlsx";
 
 const scenarioNames = ["Downside", "Base", "Upside"] as const;
 type ScenarioName = (typeof scenarioNames)[number];
+type SelectedScenario = ScenarioName | "Custom";
 
-type Inputs = {
-  revenue: number;
-  capex: number;
-  cogs: number;
-  rent: number;
-  royalty: number;
-};
-
-type VariableCostAssumptions = {
-  packagingRate: number;
-  localMarketingRate: number;
-};
-
-type FixedCostAssumptions = {
+type RoiAssumptions = {
+  matureMonthlyRevenue: number;
+  month1Revenue: number;
+  monthlyRevenueGrowth: number;
+  initialInvestment: number;
+  cogsPercent: number;
+  packagingPercent: number;
+  localMarketingPercent: number;
+  royaltyPercent: number;
   payroll: number;
+  rent: number;
   utilities: number;
-  maintenance: number;
-  administration: number;
+  repairsMaintenance: number;
+  adminMisc: number;
+};
+
+type MonthlyResult = {
+  month: number;
+  revenue: number;
+  cogs: number;
+  packaging: number;
+  localMarketing: number;
+  royalty: number;
+  otherVariableCosts: number;
+  variableCosts: number;
+  fixedCosts: number;
+  ebitda: number;
+  ebitdaMargin: number;
+  cumulativeCash: number;
 };
 
 type BrandConfig = {
   category: string;
-  dataStatus: "Illustrative model" | "Demo data";
-  variableCosts: VariableCostAssumptions;
-  fixedCosts: FixedCostAssumptions;
-  presets: Record<ScenarioName, Inputs>;
+  dataStatus: "Illustrative Model" | "Demo data";
+  presets: Record<ScenarioName, RoiAssumptions>;
+  scenarioChangesRevenueOnly?: boolean;
 };
+
+const freshBrewAssumptions = {
+  matureMonthlyRevenue: 8.0,
+  month1Revenue: 4.8,
+  monthlyRevenueGrowth: 0.10,
+  initialInvestment: 20.0,
+
+  cogsPercent: 0.32,
+  packagingPercent: 0.05,
+  localMarketingPercent: 0.03,
+  royaltyPercent: 0.06,
+
+  payroll: 1.25,
+  rent: 0.90,
+  utilities: 0.25,
+  repairsMaintenance: 0.08,
+  adminMisc: 0.20,
+} satisfies RoiAssumptions;
+
+const freshBrewScenarios = {
+  downside: 6.0,
+  base: 8.0,
+  upside: 10.0,
+} as const;
+
+const freshBrewScenarioRevenueByName: Record<ScenarioName, number> = {
+  Downside: freshBrewScenarios.downside,
+  Base: freshBrewScenarios.base,
+  Upside: freshBrewScenarios.upside,
+};
+
+function createFreshBrewPreset(scenario: ScenarioName): RoiAssumptions {
+  return {
+    ...freshBrewAssumptions,
+    matureMonthlyRevenue: freshBrewScenarioRevenueByName[scenario],
+  };
+}
+
+function createDemoAssumptions({
+  matureMonthlyRevenue,
+  initialInvestment,
+  cogsPercent,
+  rent,
+  royaltyPercent,
+  packagingPercent,
+  localMarketingPercent,
+  payroll,
+  utilities,
+  repairsMaintenance,
+  adminMisc,
+}: Omit<RoiAssumptions, "month1Revenue" | "monthlyRevenueGrowth">): RoiAssumptions {
+  return {
+    matureMonthlyRevenue,
+    month1Revenue: matureMonthlyRevenue * 0.6,
+    monthlyRevenueGrowth: 0.10,
+    initialInvestment,
+    cogsPercent,
+    packagingPercent,
+    localMarketingPercent,
+    royaltyPercent,
+    payroll,
+    rent,
+    utilities,
+    repairsMaintenance,
+    adminMisc,
+  };
+}
 
 const brandConfigs = {
   "FreshBrew QSR": {
     category: "QSR coffee franchise",
-    dataStatus: "Illustrative model",
-    variableCosts: { packagingRate: 0.05, localMarketingRate: 0.03 },
-    fixedCosts: { payroll: 1.25, utilities: 0.25, maintenance: 0.08, administration: 0.1 },
+    dataStatus: "Illustrative Model",
+    scenarioChangesRevenueOnly: true,
     presets: {
-      Downside: { revenue: 6, capex: 20, cogs: 34, rent: 0.9, royalty: 6 },
-      Base: { revenue: 8, capex: 20, cogs: 32, rent: 0.9, royalty: 6 },
-      Upside: { revenue: 10, capex: 20, cogs: 31, rent: 0.9, royalty: 6 },
+      Downside: createFreshBrewPreset("Downside"),
+      Base: createFreshBrewPreset("Base"),
+      Upside: createFreshBrewPreset("Upside"),
     },
   },
   "UrbanFit Gym": {
     category: "Boutique fitness",
     dataStatus: "Demo data",
-    variableCosts: { packagingRate: 0.02, localMarketingRate: 0.04 },
-    fixedCosts: { payroll: 1.8, utilities: 0.35, maintenance: 0.18, administration: 0.16 },
+    scenarioChangesRevenueOnly: false,
     presets: {
-      Downside: { revenue: 8, capex: 34, cogs: 30, rent: 1.4, royalty: 7 },
-      Base: { revenue: 11, capex: 32, cogs: 26, rent: 1.3, royalty: 6.5 },
-      Upside: { revenue: 13.5, capex: 31, cogs: 24, rent: 1.2, royalty: 6 },
+      Downside: createDemoAssumptions({ matureMonthlyRevenue: 8, initialInvestment: 34, cogsPercent: 0.30, rent: 1.4, royaltyPercent: 0.07, packagingPercent: 0.02, localMarketingPercent: 0.04, payroll: 1.8, utilities: 0.35, repairsMaintenance: 0.18, adminMisc: 0.16 }),
+      Base: createDemoAssumptions({ matureMonthlyRevenue: 11, initialInvestment: 32, cogsPercent: 0.26, rent: 1.3, royaltyPercent: 0.065, packagingPercent: 0.02, localMarketingPercent: 0.04, payroll: 1.8, utilities: 0.35, repairsMaintenance: 0.18, adminMisc: 0.16 }),
+      Upside: createDemoAssumptions({ matureMonthlyRevenue: 13.5, initialInvestment: 31, cogsPercent: 0.24, rent: 1.2, royaltyPercent: 0.06, packagingPercent: 0.02, localMarketingPercent: 0.04, payroll: 1.8, utilities: 0.35, repairsMaintenance: 0.18, adminMisc: 0.16 }),
     },
   },
   "VoltCare EV Service": {
     category: "EV service center",
     dataStatus: "Demo data",
-    variableCosts: { packagingRate: 0.025, localMarketingRate: 0.035 },
-    fixedCosts: { payroll: 1.6, utilities: 0.45, maintenance: 0.22, administration: 0.18 },
+    scenarioChangesRevenueOnly: false,
     presets: {
-      Downside: { revenue: 9, capex: 38, cogs: 42, rent: 1.2, royalty: 6 },
-      Base: { revenue: 12.5, capex: 36, cogs: 38, rent: 1.1, royalty: 5 },
-      Upside: { revenue: 14, capex: 35, cogs: 35, rent: 1, royalty: 4.5 },
+      Downside: createDemoAssumptions({ matureMonthlyRevenue: 9, initialInvestment: 38, cogsPercent: 0.42, rent: 1.2, royaltyPercent: 0.06, packagingPercent: 0.025, localMarketingPercent: 0.035, payroll: 1.6, utilities: 0.45, repairsMaintenance: 0.22, adminMisc: 0.18 }),
+      Base: createDemoAssumptions({ matureMonthlyRevenue: 12.5, initialInvestment: 36, cogsPercent: 0.38, rent: 1.1, royaltyPercent: 0.05, packagingPercent: 0.025, localMarketingPercent: 0.035, payroll: 1.6, utilities: 0.45, repairsMaintenance: 0.22, adminMisc: 0.18 }),
+      Upside: createDemoAssumptions({ matureMonthlyRevenue: 14, initialInvestment: 35, cogsPercent: 0.35, rent: 1, royaltyPercent: 0.045, packagingPercent: 0.025, localMarketingPercent: 0.035, payroll: 1.6, utilities: 0.45, repairsMaintenance: 0.22, adminMisc: 0.18 }),
     },
   },
   "StyleNest Fashion": {
     category: "Fashion retail",
     dataStatus: "Demo data",
-    variableCosts: { packagingRate: 0.04, localMarketingRate: 0.035 },
-    fixedCosts: { payroll: 1.1, utilities: 0.2, maintenance: 0.08, administration: 0.12 },
+    scenarioChangesRevenueOnly: false,
     presets: {
-      Downside: { revenue: 6.5, capex: 19, cogs: 46, rent: 1.1, royalty: 6.5 },
-      Base: { revenue: 9, capex: 18, cogs: 42, rent: 1, royalty: 5.5 },
-      Upside: { revenue: 12, capex: 17, cogs: 39, rent: 0.9, royalty: 5 },
+      Downside: createDemoAssumptions({ matureMonthlyRevenue: 6.5, initialInvestment: 19, cogsPercent: 0.46, rent: 1.1, royaltyPercent: 0.065, packagingPercent: 0.04, localMarketingPercent: 0.035, payroll: 1.1, utilities: 0.2, repairsMaintenance: 0.08, adminMisc: 0.12 }),
+      Base: createDemoAssumptions({ matureMonthlyRevenue: 9, initialInvestment: 18, cogsPercent: 0.42, rent: 1, royaltyPercent: 0.055, packagingPercent: 0.04, localMarketingPercent: 0.035, payroll: 1.1, utilities: 0.2, repairsMaintenance: 0.08, adminMisc: 0.12 }),
+      Upside: createDemoAssumptions({ matureMonthlyRevenue: 12, initialInvestment: 17, cogsPercent: 0.39, rent: 0.9, royaltyPercent: 0.05, packagingPercent: 0.04, localMarketingPercent: 0.035, payroll: 1.1, utilities: 0.2, repairsMaintenance: 0.08, adminMisc: 0.12 }),
     },
   },
 } satisfies Record<string, BrandConfig>;
 
 type BrandName = keyof typeof brandConfigs;
-type SelectedScenario = ScenarioName | "Custom";
 
 const brandNames = Object.keys(brandConfigs) as BrandName[];
 const defaultBrandName: BrandName = "FreshBrew QSR";
-const ramp = [0.6, 0.7, 0.8, 0.9, 0.95, 1, 1, 1, 1, 1, 1, 1];
-const moneyFormat = '₹#,##0.00"L";-₹#,##0.00"L"';
-const percentFormat = "0.0%";
-const formatLakh = (value: number) => `₹${value.toFixed(2)}L`;
-const formatPct = (value: number) => `${(value * 100).toFixed(1)}%`;
+const moneyFormat = '₹#,##0.00"L";(₹#,##0.00"L")';
+const percentFormat = "0.0%;(0.0%)";
 
-function calculate(inputs: Inputs, brand: BrandConfig) {
-  const variableRate = inputs.cogs / 100 + brand.variableCosts.packagingRate + brand.variableCosts.localMarketingRate + inputs.royalty / 100;
-  const fixed = brand.fixedCosts.payroll + inputs.rent + brand.fixedCosts.utilities + brand.fixedCosts.maintenance + brand.fixedCosts.administration;
-  let monthlyCumulative = -inputs.capex;
-  const monthly = ramp.map((factor, index) => {
-    const revenue = inputs.revenue * factor;
-    const variableCosts = revenue * variableRate;
-    const fixedCosts = fixed;
+function normalizeDisplayValue(value: number) {
+  return Math.abs(value) < 0.005 ? 0 : value;
+}
+
+const formatLakh = (value: number) => {
+  const normalized = normalizeDisplayValue(value);
+  const formatted = `₹${Math.abs(normalized).toFixed(2)}L`;
+  return normalized < 0 ? `(${formatted})` : formatted;
+};
+
+const formatPct = (value: number) => {
+  const normalized = normalizeDisplayValue(value);
+  const formatted = `${(Math.abs(normalized) * 100).toFixed(1)}%`;
+  return normalized < 0 ? `(${formatted})` : formatted;
+};
+
+function formatPayback(paybackMonth: number | null) {
+  return paybackMonth === null ? "No payback" : `${paybackMonth} months`;
+}
+
+function calculateRoi(assumptions: RoiAssumptions) {
+  const variableRate = assumptions.cogsPercent + assumptions.packagingPercent + assumptions.localMarketingPercent + assumptions.royaltyPercent;
+  const otherVariableRate = assumptions.packagingPercent + assumptions.localMarketingPercent + assumptions.royaltyPercent;
+  const fixedCosts = assumptions.payroll + assumptions.rent + assumptions.utilities + assumptions.repairsMaintenance + assumptions.adminMisc;
+  const monthlyRevenue = (month: number) => Math.min(
+    assumptions.month1Revenue * Math.pow(1 + assumptions.monthlyRevenueGrowth, month - 1),
+    assumptions.matureMonthlyRevenue,
+  );
+
+  let cumulativeCash = -assumptions.initialInvestment;
+  let paybackMonth: number | null = cumulativeCash >= 0 ? 0 : null;
+  const monthly: MonthlyResult[] = [];
+
+  for (let month = 1; month <= 36; month += 1) {
+    const revenue = monthlyRevenue(month);
+    const cogs = revenue * assumptions.cogsPercent;
+    const packaging = revenue * assumptions.packagingPercent;
+    const localMarketing = revenue * assumptions.localMarketingPercent;
+    const royalty = revenue * assumptions.royaltyPercent;
+    const otherVariableCosts = packaging + localMarketing + royalty;
+    const variableCosts = cogs + otherVariableCosts;
     const ebitda = revenue - variableCosts - fixedCosts;
-    monthlyCumulative += ebitda;
-    return { month: index + 1, ramp: factor, revenue, variableCosts, fixedCosts, ebitda, cumulative: monthlyCumulative };
-  });
-  const matureEbitda = inputs.revenue * (1 - variableRate) - fixed;
-  const yearOneRevenue = monthly.reduce((sum, item) => sum + item.revenue, 0);
-  const yearOneEbitda = monthly.reduce((sum, item) => sum + item.ebitda, 0);
-  let cumulative = -inputs.capex;
-  let payback: number | null = null;
-  const cashCurve = [];
-  for (let month = 0; month <= 36; month += 1) {
-    if (month > 0) cumulative += month <= 12 ? monthly[month - 1].ebitda : matureEbitda;
-    cashCurve.push({ month, cumulative });
-    if (payback === null && cumulative >= 0) payback = month;
+    const ebitdaMargin = revenue > 0 ? ebitda / revenue : 0;
+
+    cumulativeCash += ebitda;
+    if (paybackMonth === null && cumulativeCash >= 0) paybackMonth = month;
+
+    monthly.push({
+      month,
+      revenue,
+      cogs,
+      packaging,
+      localMarketing,
+      royalty,
+      otherVariableCosts,
+      variableCosts,
+      fixedCosts,
+      ebitda,
+      ebitdaMargin,
+      cumulativeCash,
+    });
   }
-  const threeYearCash = cashCurve[36].cumulative;
-  const roi3Year = inputs.capex > 0 ? threeYearCash / inputs.capex : 0;
-  return { variableRate, fixed, monthly, matureEbitda, yearOneRevenue, yearOneEbitda, payback, cashCurve, threeYearCash, roi3Year };
+
+  if (paybackMonth === null) {
+    let projectedCumulativeCash = cumulativeCash;
+
+    for (let month = 37; month <= 240; month += 1) {
+      const revenue = monthlyRevenue(month);
+      const ebitda = revenue * (1 - variableRate) - fixedCosts;
+      projectedCumulativeCash += ebitda;
+
+      if (projectedCumulativeCash >= 0) {
+        paybackMonth = month;
+        break;
+      }
+
+      if (ebitda <= 0 && revenue >= assumptions.matureMonthlyRevenue) break;
+    }
+  }
+
+  const yearOneMonthly = monthly.slice(0, 12);
+  const yearOneRevenue = yearOneMonthly.reduce((sum, item) => sum + item.revenue, 0);
+  const yearOneEbitda = yearOneMonthly.reduce((sum, item) => sum + item.ebitda, 0);
+  const yearOneEbitdaMargin = yearOneRevenue > 0 ? yearOneEbitda / yearOneRevenue : 0;
+  const threeYearOperatingCash = monthly.reduce((sum, item) => sum + item.ebitda, 0);
+  const threeYearNetCash = threeYearOperatingCash - assumptions.initialInvestment;
+  const threeYearCashROI = assumptions.initialInvestment > 0 ? threeYearNetCash / assumptions.initialInvestment : 0;
+  const matureRevenue = assumptions.matureMonthlyRevenue;
+  const matureCogs = matureRevenue * assumptions.cogsPercent;
+  const matureOtherVariableCosts = matureRevenue * otherVariableRate;
+  const matureEbitda = matureRevenue - matureCogs - matureOtherVariableCosts - fixedCosts;
+  const matureEbitdaMargin = matureRevenue > 0 ? matureEbitda / matureRevenue : 0;
+  const cashCurve = [
+    { month: 0, cumulativeCash: -assumptions.initialInvestment },
+    ...monthly.map((item) => ({ month: item.month, cumulativeCash: item.cumulativeCash })),
+  ];
+
+  return {
+    assumptions,
+    variableRate,
+    otherVariableRate,
+    fixedCosts,
+    monthly,
+    yearOneMonthly,
+    yearOneRevenue,
+    yearOneEbitda,
+    yearOneEbitdaMargin,
+    cashCurve,
+    paybackMonth,
+    threeYearOperatingCash,
+    threeYearNetCash,
+    threeYearCashROI,
+    matureMonthlyEbitda: matureEbitda,
+    maturePnl: {
+      revenue: matureRevenue,
+      cogs: matureCogs,
+      otherVariableCosts: matureOtherVariableCosts,
+      fixedOperatingCosts: fixedCosts,
+      ebitda: matureEbitda,
+      ebitdaMargin: matureEbitdaMargin,
+    },
+  };
 }
 
 function createSheet(rows: (string | number | null)[][], widths: number[]) {
@@ -133,65 +299,80 @@ function formatCells(sheet: XLSX.WorkSheet, cells: string[], format: string) {
   });
 }
 
-function createRoiWorkbook(inputs: Inputs, scenario: SelectedScenario, result: ReturnType<typeof calculate>, brandName: BrandName, brand: BrandConfig) {
+function createRoiWorkbook(assumptions: RoiAssumptions, scenario: SelectedScenario, result: ReturnType<typeof calculateRoi>, brandName: BrandName, brand: BrandConfig) {
   const workbook = XLSX.utils.book_new();
-  const profitable = result.matureEbitda > 0;
 
   const executiveSummary = createSheet([
     ["Metric", "Value"],
-    ["Brand", brandName],
+    ["Selected brand", brandName],
     ["Category", brand.category],
     ["Data status", brand.dataStatus],
     ["Selected scenario", scenario],
+    ["Initial investment", assumptions.initialInvestment],
     ["Year 1 revenue", result.yearOneRevenue],
     ["Year 1 EBITDA", result.yearOneEbitda],
-    ["EBITDA margin", result.yearOneRevenue > 0 ? result.yearOneEbitda / result.yearOneRevenue : 0],
-    ["Cash payback in months", result.payback ?? "No payback"],
-    ["Three-year cash ROI", profitable ? result.roi3Year : "Negative"],
-    ["Three-year net cash", result.threeYearCash],
-    ["Mature monthly EBITDA", result.matureEbitda],
+    ["Year 1 EBITDA margin", result.yearOneEbitdaMargin],
+    ["Ramp-aware payback", result.paybackMonth ?? "No payback"],
+    ["Three-year net cash", result.threeYearNetCash],
+    ["Three-year cash ROI", result.threeYearCashROI],
+    ["Mature monthly EBITDA", result.matureMonthlyEbitda],
+    ["Mature EBITDA margin", result.maturePnl.ebitdaMargin],
   ], [30, 24]);
-  formatCells(executiveSummary, ["B6", "B7", "B11", "B12"], moneyFormat);
-  formatCells(executiveSummary, ["B8"], percentFormat);
-  if (typeof executiveSummary.B9?.v === "number") formatCells(executiveSummary, ["B9"], '0 "months"');
-  if (typeof executiveSummary.B10?.v === "number") formatCells(executiveSummary, ["B10"], percentFormat);
+  formatCells(executiveSummary, ["B6", "B7", "B8", "B11", "B13"], moneyFormat);
+  formatCells(executiveSummary, ["B9", "B12", "B14"], percentFormat);
+  if (typeof executiveSummary.B10?.v === "number") formatCells(executiveSummary, ["B10"], '0 "months"');
 
-  const assumptions = createSheet([
+  const assumptionsSheet = createSheet([
     ["Assumption", "Value"],
-    ["Mature monthly revenue", inputs.revenue],
-    ["Initial outlet investment", inputs.capex],
-    ["COGS percentage", inputs.cogs / 100],
-    ["Monthly rent", inputs.rent],
-    ["Franchise royalty", inputs.royalty / 100],
-    ["Packaging percentage", brand.variableCosts.packagingRate],
-    ["Local marketing percentage", brand.variableCosts.localMarketingRate],
-    ["Payroll", brand.fixedCosts.payroll],
-    ["Utilities", brand.fixedCosts.utilities],
-    ["Maintenance", brand.fixedCosts.maintenance],
-    ["Administration costs", brand.fixedCosts.administration],
+    ["Mature monthly revenue", assumptions.matureMonthlyRevenue],
+    ["Month 1 revenue", assumptions.month1Revenue],
+    ["Monthly revenue growth", assumptions.monthlyRevenueGrowth],
+    ["Initial outlet investment", assumptions.initialInvestment],
+    ["COGS percentage", assumptions.cogsPercent],
+    ["Packaging percentage", assumptions.packagingPercent],
+    ["Local marketing percentage", assumptions.localMarketingPercent],
+    ["Franchise royalty", assumptions.royaltyPercent],
+    ["Payroll", assumptions.payroll],
+    ["Monthly rent", assumptions.rent],
+    ["Utilities", assumptions.utilities],
+    ["Repairs & maintenance", assumptions.repairsMaintenance],
+    ["Admin/misc", assumptions.adminMisc],
   ], [32, 18]);
-  formatCells(assumptions, ["B2", "B3", "B5", "B9", "B10", "B11", "B12"], moneyFormat);
-  formatCells(assumptions, ["B4", "B6", "B7", "B8"], percentFormat);
+  formatCells(assumptionsSheet, ["B2", "B3", "B5", "B10", "B11", "B12", "B13", "B14"], moneyFormat);
+  formatCells(assumptionsSheet, ["B4", "B6", "B7", "B8", "B9"], percentFormat);
 
-  const monthlyPnl = createSheet([
-    ["Month", "Ramp percentage", "Revenue", "Variable costs", "Fixed costs", "EBITDA", "Cumulative cash"],
-    ...result.monthly.map((month) => [month.month, month.ramp, month.revenue, month.variableCosts, month.fixedCosts, month.ebitda, month.cumulative]),
-  ], [10, 18, 16, 16, 14, 14, 18]);
+  const yearOneMonthly = createSheet([
+    ["Month", "Revenue", "COGS", "Packaging", "Local marketing", "Franchise royalty", "Variable costs", "Fixed costs", "EBITDA", "EBITDA margin", "Cumulative cash"],
+    ...result.yearOneMonthly.map((month) => [month.month, month.revenue, month.cogs, month.packaging, month.localMarketing, month.royalty, month.variableCosts, month.fixedCosts, month.ebitda, month.ebitdaMargin, month.cumulativeCash]),
+  ], [10, 14, 14, 14, 18, 18, 16, 14, 14, 16, 18]);
   for (let row = 2; row <= 13; row += 1) {
-    formatCells(monthlyPnl, [`B${row}`], percentFormat);
-    formatCells(monthlyPnl, [`C${row}`, `D${row}`, `E${row}`, `F${row}`, `G${row}`], moneyFormat);
+    formatCells(yearOneMonthly, [`B${row}`, `C${row}`, `D${row}`, `E${row}`, `F${row}`, `G${row}`, `H${row}`, `I${row}`, `K${row}`], moneyFormat);
+    formatCells(yearOneMonthly, [`J${row}`], percentFormat);
   }
 
   const cashFlow = createSheet([
-    ["Month", "Cumulative cash balance"],
-    ...result.cashCurve.map((month) => [month.month, month.cumulative]),
-  ], [10, 24]);
-  for (let row = 2; row <= 38; row += 1) formatCells(cashFlow, [`B${row}`], moneyFormat);
+    ["Month", "Revenue", "EBITDA", "Cumulative cash balance"],
+    [0, null, null, -assumptions.initialInvestment],
+    ...result.monthly.map((month) => [month.month, month.revenue, month.ebitda, month.cumulativeCash]),
+  ], [10, 14, 14, 24]);
+  for (let row = 2; row <= 38; row += 1) formatCells(cashFlow, [`B${row}`, `C${row}`, `D${row}`], moneyFormat);
+
+  const maturePnl = createSheet([
+    ["Line item", "Amount", "Margin / rate"],
+    ["Revenue", result.maturePnl.revenue, 1],
+    ["COGS", -result.maturePnl.cogs, assumptions.cogsPercent],
+    ["Other variable costs", -result.maturePnl.otherVariableCosts, result.otherVariableRate],
+    ["Fixed operating costs", -result.maturePnl.fixedOperatingCosts, result.maturePnl.revenue > 0 ? result.maturePnl.fixedOperatingCosts / result.maturePnl.revenue : 0],
+    ["EBITDA", result.maturePnl.ebitda, result.maturePnl.ebitdaMargin],
+  ], [26, 16, 16]);
+  formatCells(maturePnl, ["B2", "B3", "B4", "B5", "B6"], moneyFormat);
+  formatCells(maturePnl, ["C2", "C3", "C4", "C5", "C6"], percentFormat);
 
   XLSX.utils.book_append_sheet(workbook, executiveSummary, "Executive Summary");
-  XLSX.utils.book_append_sheet(workbook, assumptions, "Assumptions");
-  XLSX.utils.book_append_sheet(workbook, monthlyPnl, "Monthly P&L");
+  XLSX.utils.book_append_sheet(workbook, assumptionsSheet, "Assumptions");
+  XLSX.utils.book_append_sheet(workbook, yearOneMonthly, "Year 1 Monthly");
   XLSX.utils.book_append_sheet(workbook, cashFlow, "36-Month Cash Flow");
+  XLSX.utils.book_append_sheet(workbook, maturePnl, "Mature P&L");
 
   return workbook;
 }
@@ -226,20 +407,23 @@ function Slider({ label, value, min, max, step, suffix, onChange }: { label: str
 
 export default function Home() {
   const [selectedBrandName, setSelectedBrandName] = useState<BrandName>(defaultBrandName);
-  const [inputs, setInputs] = useState<Inputs>(brandConfigs[defaultBrandName].presets.Base);
+  const [assumptions, setAssumptions] = useState<RoiAssumptions>(brandConfigs[defaultBrandName].presets.Base);
   const [scenario, setScenario] = useState<SelectedScenario>("Base");
   const [exportError, setExportError] = useState<string | null>(null);
   const selectedBrand = brandConfigs[selectedBrandName];
-  const result = useMemo(() => calculate(inputs, selectedBrand), [inputs, selectedBrand]);
-  const baseResult = useMemo(() => calculate(selectedBrand.presets.Base, selectedBrand), [selectedBrand]);
-  const maxAbsCash = Math.max(...result.cashCurve.map((item) => Math.abs(item.cumulative)), 1);
-  const points = result.cashCurve.map((item, index) => `${(index / 36) * 100},${50 - (item.cumulative / maxAbsCash) * 42}`).join(" ");
-  const profitable = result.matureEbitda > 0;
+  const result = useMemo(() => calculateRoi(assumptions), [assumptions]);
+  const maxAbsCash = Math.max(...result.cashCurve.map((item) => Math.abs(item.cumulativeCash)), 1);
+  const points = result.cashCurve.map((item, index) => `${(index / 36) * 100},${50 - (item.cumulativeCash / maxAbsCash) * 42}`).join(" ");
   const isDemoBrand = selectedBrand.dataStatus === "Demo data";
+  const hasPositiveMatureEbitda = result.matureMonthlyEbitda >= 0;
+  const hasPositiveThreeYearCash = result.threeYearNetCash >= 0;
+  const paybackInsideCurve = result.paybackMonth !== null && result.paybackMonth <= 36;
 
   function applyPreset(name: ScenarioName) {
     setScenario(name);
-    setInputs(selectedBrand.presets[name]);
+    setAssumptions((current) => selectedBrand.scenarioChangesRevenueOnly
+      ? { ...current, matureMonthlyRevenue: selectedBrand.presets[name].matureMonthlyRevenue }
+      : selectedBrand.presets[name]);
     setExportError(null);
   }
 
@@ -247,19 +431,19 @@ export default function Home() {
     const nextBrandName = event.target.value as BrandName;
     setSelectedBrandName(nextBrandName);
     setScenario("Base");
-    setInputs(brandConfigs[nextBrandName].presets.Base);
+    setAssumptions(brandConfigs[nextBrandName].presets.Base);
     setExportError(null);
   }
 
-  function update(key: keyof Inputs, value: number) {
+  function update(key: keyof RoiAssumptions, value: number) {
     setScenario("Custom");
-    setInputs((current) => ({ ...current, [key]: value }));
+    setAssumptions((current) => ({ ...current, [key]: value }));
   }
 
   function exportExcel() {
     try {
       setExportError(null);
-      const workbook = createRoiWorkbook(inputs, scenario, result, selectedBrandName, selectedBrand);
+      const workbook = createRoiWorkbook(assumptions, scenario, result, selectedBrandName, selectedBrand);
       const workbookData = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
       const blob = new Blob([workbookData], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       if (blob.size === 0) throw new Error("Generated workbook is empty");
@@ -309,58 +493,58 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="model-notice"><span>{selectedBrand.dataStatus}</span> {selectedBrandName} {isDemoBrand ? "uses demo assumptions only" : "and Scale100x commercial data were not supplied"}. Validate all assumptions before investment approval.</div>
+          <div className="model-notice"><span>{selectedBrand.dataStatus}</span> {selectedBrandName} {isDemoBrand ? "uses demo assumptions only" : "uses illustrative assumptions only"}. Validate all assumptions before investment approval.</div>
 
           <section className="metrics" aria-label="Key ROI metrics">
-            <Metric label="Year 1 revenue" value={formatLakh(result.yearOneRevenue)} helper={`${formatLakh(inputs.revenue)} mature monthly run-rate`} />
-            <Metric label="Year 1 EBITDA" value={formatLakh(result.yearOneEbitda)} helper={`${formatPct(result.yearOneEbitda / result.yearOneRevenue)} EBITDA margin`} tone={result.yearOneEbitda > 0 ? "green" : "red"} />
-            <Metric label="Cash payback" value={result.payback ? `${result.payback} months` : "No payback"} helper="Includes six-month revenue ramp" tone={result.payback && result.payback <= 18 ? "green" : "amber"} />
-            <Metric label="3-year cash ROI" value={profitable ? formatPct(result.roi3Year) : "Negative"} helper={`${formatLakh(result.threeYearCash)} net of initial investment`} tone={profitable ? "blue" : "red"} />
+            <Metric label="Year 1 Revenue" value={formatLakh(result.yearOneRevenue)} helper={`${formatLakh(assumptions.matureMonthlyRevenue)} mature monthly run-rate`} />
+            <Metric label="Year 1 EBITDA" value={formatLakh(result.yearOneEbitda)} helper={`${formatPct(result.yearOneEbitdaMargin)} Year 1 EBITDA margin`} tone={result.yearOneEbitda > 0 ? "green" : "red"} />
+            <Metric label="Ramp-Aware Cash Payback" value={formatPayback(result.paybackMonth)} helper="Uses compounded revenue ramp" tone={result.paybackMonth !== null && result.paybackMonth <= 18 ? "green" : "amber"} />
+            <Metric label="Three-Year Cash ROI" value={formatPct(result.threeYearCashROI)} helper={`${formatLakh(result.threeYearNetCash)} three-year net cash`} tone={hasPositiveThreeYearCash ? "blue" : "red"} />
           </section>
 
           <div className="primary-grid">
             <section className="panel assumptions-panel" id="assumptions">
               <div className="panel-heading"><div><p className="eyebrow">LIVE MODEL</p><h2>Assumption controls</h2></div></div>
               <div className="slider-stack">
-                <Slider label="Mature monthly revenue" value={inputs.revenue} min={4} max={16} step={0.5} suffix="₹L" onChange={(value) => update("revenue", value)} />
-                <Slider label="Initial outlet investment" value={inputs.capex} min={10} max={45} step={1} suffix="₹L" onChange={(value) => update("capex", value)} />
-                <Slider label="COGS" value={inputs.cogs} min={15} max={55} step={1} suffix="%" onChange={(value) => update("cogs", value)} />
-                <Slider label="Monthly rent" value={inputs.rent} min={0.4} max={2.5} step={0.1} suffix="₹L" onChange={(value) => update("rent", value)} />
-                <Slider label="Franchise royalty" value={inputs.royalty} min={0} max={12} step={0.5} suffix="%" onChange={(value) => update("royalty", value)} />
+                <Slider label="Mature monthly revenue" value={assumptions.matureMonthlyRevenue} min={4} max={16} step={0.5} suffix="₹L" onChange={(value) => update("matureMonthlyRevenue", value)} />
+                <Slider label="Initial outlet investment" value={assumptions.initialInvestment} min={10} max={45} step={1} suffix="₹L" onChange={(value) => update("initialInvestment", value)} />
+                <Slider label="COGS" value={assumptions.cogsPercent * 100} min={15} max={55} step={1} suffix="%" onChange={(value) => update("cogsPercent", value / 100)} />
+                <Slider label="Monthly rent" value={assumptions.rent} min={0.4} max={2.5} step={0.1} suffix="₹L" onChange={(value) => update("rent", value)} />
+                <Slider label="Franchise royalty" value={assumptions.royaltyPercent * 100} min={0} max={12} step={0.5} suffix="%" onChange={(value) => update("royaltyPercent", value / 100)} />
               </div>
-              <div className="formula-note"><span>Formula</span> EBITDA = Revenue − variable costs − ₹{result.fixed.toFixed(2)}L fixed monthly costs</div>
+              <div className="formula-note"><span>Formula</span> EBITDA = Revenue - variable costs - {formatLakh(result.fixedCosts)} fixed monthly costs</div>
             </section>
 
             <section className="panel curve-panel">
-              <div className="panel-heading"><div><p className="eyebrow">36-MONTH VIEW</p><h2>Cumulative cash curve</h2></div><span className={profitable ? "pill success" : "pill risk"}>{profitable ? "Investable range" : "Economics fail"}</span></div>
+              <div className="panel-heading"><div><p className="eyebrow">36-MONTH VIEW</p><h2>Cumulative cash curve</h2></div><span className={hasPositiveThreeYearCash ? "pill success" : "pill risk"}>{hasPositiveThreeYearCash ? "Investable range" : "Economics fail"}</span></div>
               <div className="chart-wrap" role="img" aria-label="Cumulative cash flow over 36 months">
-                <div className="chart-axis"><span>{formatLakh(maxAbsCash)}</span><span>₹0</span><span>-{formatLakh(maxAbsCash)}</span></div>
+                <div className="chart-axis"><span>{formatLakh(maxAbsCash)}</span><span>₹0</span><span>{formatLakh(-maxAbsCash)}</span></div>
                 <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                   <line x1="0" y1="50" x2="100" y2="50" className="zero-line" />
-                  <polyline points={points} className={profitable ? "cash-line" : "cash-line risk"} />
+                  <polyline points={points} className={hasPositiveThreeYearCash ? "cash-line" : "cash-line risk"} />
                 </svg>
                 <div className="chart-months"><span>M0</span><span>M12</span><span>M24</span><span>M36</span></div>
-                {result.payback && <div className="payback-marker" style={{ left: `${(result.payback / 36) * 100}%` }}><i /><span>Payback M{result.payback}</span></div>}
+                {paybackInsideCurve && <div className="payback-marker" style={{ left: `${((result.paybackMonth ?? 0) / 36) * 100}%` }}><i /><span>Payback M{result.paybackMonth}</span></div>}
               </div>
-              <div className="chart-summary"><div><small>STARTING CASH</small><strong>-{formatLakh(inputs.capex)}</strong></div><div><small>MONTH 36</small><strong>{formatLakh(result.threeYearCash)}</strong></div><div><small>MATURE EBITDA</small><strong>{formatLakh(result.matureEbitda)}/mo</strong></div></div>
+              <div className="chart-summary"><div><small>STARTING CASH</small><strong>{formatLakh(-assumptions.initialInvestment)}</strong></div><div><small>MONTH 36</small><strong>{formatLakh(result.threeYearNetCash)}</strong></div><div><small>MATURE EBITDA</small><strong>{formatLakh(result.matureMonthlyEbitda)}/mo</strong></div></div>
             </section>
           </div>
 
           <div className="secondary-grid">
             <section className="panel pnl-panel">
               <div className="panel-heading"><div><p className="eyebrow">UNIT ECONOMICS</p><h2>Mature month P&amp;L</h2></div><span className="mono">₹ LAKH</span></div>
-              <div className="pnl-row"><span>Revenue</span><b>{formatLakh(inputs.revenue)}</b><i className="bar blue" style={{ width: "100%" }} /></div>
-              <div className="pnl-row"><span>COGS</span><b>({formatLakh(inputs.revenue * inputs.cogs / 100)})</b><i className="bar amber" style={{ width: `${inputs.cogs}%` }} /></div>
-              <div className="pnl-row"><span>Other variable costs</span><b>({formatLakh(inputs.revenue * (selectedBrand.variableCosts.packagingRate + selectedBrand.variableCosts.localMarketingRate + inputs.royalty / 100))})</b><i className="bar amber" style={{ width: `${(selectedBrand.variableCosts.packagingRate + selectedBrand.variableCosts.localMarketingRate + inputs.royalty / 100) * 100}%` }} /></div>
-              <div className="pnl-row"><span>Fixed operating costs</span><b>({formatLakh(result.fixed)})</b><i className="bar amber" style={{ width: `${Math.min(100, result.fixed / inputs.revenue * 100)}%` }} /></div>
-              <div className="pnl-row total"><span>EBITDA</span><b>{formatLakh(result.matureEbitda)}</b><i className={`bar ${profitable ? "green" : "red"}`} style={{ width: `${Math.min(100, Math.abs(result.matureEbitda / inputs.revenue * 100))}%` }} /></div>
+              <div className="pnl-row"><span>Revenue</span><b>{formatLakh(result.maturePnl.revenue)}</b><i className="bar blue" style={{ width: "100%" }} /></div>
+              <div className="pnl-row"><span>COGS</span><b>{formatLakh(-result.maturePnl.cogs)}</b><i className="bar amber" style={{ width: `${assumptions.cogsPercent * 100}%` }} /></div>
+              <div className="pnl-row"><span>Other variable costs</span><b>{formatLakh(-result.maturePnl.otherVariableCosts)}</b><i className="bar amber" style={{ width: `${result.otherVariableRate * 100}%` }} /></div>
+              <div className="pnl-row"><span>Fixed operating costs</span><b>{formatLakh(-result.maturePnl.fixedOperatingCosts)}</b><i className="bar amber" style={{ width: `${Math.min(100, result.maturePnl.fixedOperatingCosts / result.maturePnl.revenue * 100)}%` }} /></div>
+              <div className="pnl-row total"><span>EBITDA</span><b>{formatLakh(result.maturePnl.ebitda)}</b><i className={`bar ${hasPositiveMatureEbitda ? "green" : "red"}`} style={{ width: `${Math.min(100, Math.abs(result.maturePnl.ebitdaMargin * 100))}%` }} /></div>
             </section>
 
             <section className="panel insights-panel" id="insights">
               <div className="panel-heading"><div><p className="eyebrow">AI-GENERATED • REVIEW REQUIRED</p><h2>Decision intelligence</h2></div><span className="ai-badge">AI</span></div>
-              <article className="insight opportunity"><span>OPPORTUNITY</span><p>{result.payback && result.payback <= 18 ? `The model crosses cash payback in Month ${result.payback}, inside an 18-month screening threshold.` : "The current assumptions do not meet an 18-month capital-recovery threshold."}</p></article>
-              <article className="insight risk"><span>RISK</span><p>{inputs.rent / inputs.revenue > 0.12 ? `Rent is ${formatPct(inputs.rent / inputs.revenue)} of mature revenue. Negotiate occupancy cost or require stronger throughput evidence.` : `Month 1 EBITDA is ${formatLakh(result.monthly[0].ebitda)}; weak opening execution would extend payback materially.`}</p></article>
-              <article className="insight benchmark"><span>BENCHMARK</span><p>At {formatLakh(selectedBrand.presets.Base.revenue)} revenue, the {selectedBrandName} base case generates a {formatPct(baseResult.matureEbitda / selectedBrand.presets.Base.revenue)} mature EBITDA margin. Treat this as {isDemoBrand ? "demo data" : "an internal benchmark"} until source-backed peer data is loaded.</p></article>
+              <article className="insight opportunity"><span>OPPORTUNITY</span><p>{result.paybackMonth !== null ? `The outlet crosses cash payback in Month ${result.paybackMonth}${result.paybackMonth <= 36 ? "." : ", beyond the 36-month cash curve."}` : "The outlet does not recover the initial investment under the current assumptions."}</p></article>
+              <article className="insight risk"><span>RISK</span><p>Month 1 EBITDA is {formatLakh(result.monthly[0].ebitda)} because revenue ramps from {formatLakh(result.monthly[0].revenue)} before mature throughput.</p></article>
+              <article className="insight benchmark"><span>MODEL INSIGHT</span><p>Mature EBITDA margin is {formatPct(result.maturePnl.ebitdaMargin)} with fixed operating costs of {formatLakh(result.fixedCosts)} per month.</p></article>
             </section>
           </div>
 
