@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import * as XLSX from "xlsx";
 
 type Inputs = {
   revenue: number;
@@ -17,16 +18,31 @@ const presets: Record<string, Inputs> = {
 };
 
 const ramp = [0.6, 0.7, 0.8, 0.9, 0.95, 1, 1, 1, 1, 1, 1, 1];
+const brandName = "FreshBrew QSR";
+const operatingAssumptions = {
+  packagingRate: 0.05,
+  localMarketingRate: 0.03,
+  payroll: 1.25,
+  utilities: 0.25,
+  maintenance: 0.08,
+  administration: 0.1,
+};
+const moneyFormat = '₹#,##0.00"L";-₹#,##0.00"L"';
+const percentFormat = "0.0%";
 const formatLakh = (value: number) => `₹${value.toFixed(2)}L`;
 const formatPct = (value: number) => `${(value * 100).toFixed(1)}%`;
 
 function calculate(inputs: Inputs) {
-  const variableRate = inputs.cogs / 100 + 0.05 + 0.03 + inputs.royalty / 100;
-  const fixed = 1.25 + inputs.rent + 0.25 + 0.08 + 0.1;
+  const variableRate = inputs.cogs / 100 + operatingAssumptions.packagingRate + operatingAssumptions.localMarketingRate + inputs.royalty / 100;
+  const fixed = operatingAssumptions.payroll + inputs.rent + operatingAssumptions.utilities + operatingAssumptions.maintenance + operatingAssumptions.administration;
+  let monthlyCumulative = -inputs.capex;
   const monthly = ramp.map((factor, index) => {
     const revenue = inputs.revenue * factor;
-    const ebitda = revenue * (1 - variableRate) - fixed;
-    return { month: index + 1, revenue, ebitda };
+    const variableCosts = revenue * variableRate;
+    const fixedCosts = fixed;
+    const ebitda = revenue - variableCosts - fixedCosts;
+    monthlyCumulative += ebitda;
+    return { month: index + 1, ramp: factor, revenue, variableCosts, fixedCosts, ebitda, cumulative: monthlyCumulative };
   });
   const matureEbitda = inputs.revenue * (1 - variableRate) - fixed;
   const yearOneRevenue = monthly.reduce((sum, item) => sum + item.revenue, 0);
@@ -42,6 +58,84 @@ function calculate(inputs: Inputs) {
   const threeYearCash = cashCurve[36].cumulative;
   const roi3Year = inputs.capex > 0 ? threeYearCash / inputs.capex : 0;
   return { variableRate, fixed, monthly, matureEbitda, yearOneRevenue, yearOneEbitda, payback, cashCurve, threeYearCash, roi3Year };
+}
+
+function createSheet(rows: (string | number | null)[][], widths: number[]) {
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet["!cols"] = widths.map((wch) => ({ wch }));
+  return sheet;
+}
+
+function formatCells(sheet: XLSX.WorkSheet, cells: string[], format: string) {
+  cells.forEach((cellAddress) => {
+    const cell = sheet[cellAddress];
+    if (cell) cell.z = format;
+  });
+}
+
+function createRoiWorkbook(inputs: Inputs, scenario: string, result: ReturnType<typeof calculate>) {
+  const workbook = XLSX.utils.book_new();
+  const profitable = result.matureEbitda > 0;
+
+  const executiveSummary = createSheet([
+    ["Metric", "Value"],
+    ["Brand", brandName],
+    ["Selected scenario", scenario],
+    ["Year 1 revenue", result.yearOneRevenue],
+    ["Year 1 EBITDA", result.yearOneEbitda],
+    ["EBITDA margin", result.yearOneRevenue > 0 ? result.yearOneEbitda / result.yearOneRevenue : 0],
+    ["Cash payback in months", result.payback ?? "No payback"],
+    ["Three-year cash ROI", profitable ? result.roi3Year : "Negative"],
+    ["Three-year net cash", result.threeYearCash],
+    ["Mature monthly EBITDA", result.matureEbitda],
+  ], [30, 24]);
+  formatCells(executiveSummary, ["B4", "B5", "B9", "B10"], moneyFormat);
+  formatCells(executiveSummary, ["B6"], percentFormat);
+  if (typeof executiveSummary.B7?.v === "number") formatCells(executiveSummary, ["B7"], '0 "months"');
+  if (typeof executiveSummary.B8?.v === "number") formatCells(executiveSummary, ["B8"], percentFormat);
+
+  const assumptions = createSheet([
+    ["Assumption", "Value"],
+    ["Mature monthly revenue", inputs.revenue],
+    ["Initial outlet investment", inputs.capex],
+    ["COGS percentage", inputs.cogs / 100],
+    ["Monthly rent", inputs.rent],
+    ["Franchise royalty", inputs.royalty / 100],
+    ["Packaging percentage", operatingAssumptions.packagingRate],
+    ["Local marketing percentage", operatingAssumptions.localMarketingRate],
+    ["Payroll", operatingAssumptions.payroll],
+    ["Utilities", operatingAssumptions.utilities],
+    ["Maintenance", operatingAssumptions.maintenance],
+    ["Administration costs", operatingAssumptions.administration],
+  ], [32, 18]);
+  formatCells(assumptions, ["B2", "B3", "B5", "B9", "B10", "B11", "B12"], moneyFormat);
+  formatCells(assumptions, ["B4", "B6", "B7", "B8"], percentFormat);
+
+  const monthlyPnl = createSheet([
+    ["Month", "Ramp percentage", "Revenue", "Variable costs", "Fixed costs", "EBITDA", "Cumulative cash"],
+    ...result.monthly.map((month) => [month.month, month.ramp, month.revenue, month.variableCosts, month.fixedCosts, month.ebitda, month.cumulative]),
+  ], [10, 18, 16, 16, 14, 14, 18]);
+  for (let row = 2; row <= 13; row += 1) {
+    formatCells(monthlyPnl, [`B${row}`], percentFormat);
+    formatCells(monthlyPnl, [`C${row}`, `D${row}`, `E${row}`, `F${row}`, `G${row}`], moneyFormat);
+  }
+
+  const cashFlow = createSheet([
+    ["Month", "Cumulative cash balance"],
+    ...result.cashCurve.map((month) => [month.month, month.cumulative]),
+  ], [10, 24]);
+  for (let row = 2; row <= 38; row += 1) formatCells(cashFlow, [`B${row}`], moneyFormat);
+
+  XLSX.utils.book_append_sheet(workbook, executiveSummary, "Executive Summary");
+  XLSX.utils.book_append_sheet(workbook, assumptions, "Assumptions");
+  XLSX.utils.book_append_sheet(workbook, monthlyPnl, "Monthly P&L");
+  XLSX.utils.book_append_sheet(workbook, cashFlow, "36-Month Cash Flow");
+
+  return workbook;
+}
+
+function filenameScenario(scenario: string) {
+  return scenario.replace(/[^a-z0-9_-]+/gi, "_") || "Custom";
 }
 
 function Metric({ label, value, helper, tone = "blue" }: { label: string; value: string; helper: string; tone?: "blue" | "green" | "amber" | "red" }) {
@@ -67,7 +161,7 @@ function Slider({ label, value, min, max, step, suffix, onChange }: { label: str
 export default function Home() {
   const [inputs, setInputs] = useState<Inputs>(presets.Base);
   const [scenario, setScenario] = useState("Base");
-  const [showAssumptions, setShowAssumptions] = useState(true);
+  const [exportError, setExportError] = useState<string | null>(null);
   const result = useMemo(() => calculate(inputs), [inputs]);
   const maxAbsCash = Math.max(...result.cashCurve.map((item) => Math.abs(item.cumulative)), 1);
   const points = result.cashCurve.map((item, index) => `${(index / 36) * 100},${50 - (item.cumulative / maxAbsCash) * 42}`).join(" ");
@@ -83,39 +177,37 @@ export default function Home() {
     setInputs((current) => ({ ...current, [key]: value }));
   }
 
-  function exportAssumptions() {
-    const payload = { brand: "FreshBrew QSR", scenario, assumptions: inputs, outputs: { yearOneRevenue: result.yearOneRevenue, yearOneEbitda: result.yearOneEbitda, paybackMonths: result.payback, threeYearCash: result.threeYearCash } };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "freshbrew-roi-assumptions.json";
-    link.click();
-    URL.revokeObjectURL(url);
+  function exportExcel() {
+    try {
+      setExportError(null);
+      const workbook = createRoiWorkbook(inputs, scenario, result);
+      const workbookData = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
+      const blob = new Blob([workbookData], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      if (blob.size === 0) throw new Error("Generated workbook is empty");
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `FreshBrew_ROI_Model_${filenameScenario(scenario)}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setExportError("Excel export failed. Please retry.");
+    }
   }
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-mark"><span>S</span><div><strong>Scale100x</strong><small>Franchise OS</small></div></div>
-        <nav aria-label="Primary navigation">
-          <a href="#overview"><span>01</span>Command center</a>
-          <a href="#assumptions"><span>02</span>Brand onboarding</a>
-          <a className="active" href="#overview"><span>03</span>ROI engine</a>
-          <a href="#insights"><span>04</span>AI insights</a>
-          <a href="#sensitivity"><span>05</span>Sensitivity</a>
-        </nav>
-        <div className="sidebar-status">
-          <span className="status-dot" /> Model synced
-          <small>Illustrative data • v1.0</small>
-        </div>
-      </aside>
-
       <section className="workspace">
         <header className="topbar">
-          <div><small>ACTIVE BRAND</small><strong>FreshBrew QSR <span>Base model</span></strong></div>
-          <div className="automation-metric" aria-label="Automation split"><span>AI: 76%</span><i />Human: 24%</div>
-          <button className="ghost-button" onClick={exportAssumptions}>Export assumptions</button>
+          <div className="brand-mark"><span>S</span><div><strong>Scale100x</strong><small>Franchise OS</small></div></div>
+          <div className="brand-context"><small>ACTIVE BRAND</small><strong>{brandName} <span>{scenario} model</span></strong></div>
+          <div className="topbar-actions">
+            <button className="ghost-button" onClick={exportExcel}>Export Excel</button>
+            {exportError && <span className="export-error" role="alert">{exportError}</span>}
+          </div>
           <div className="avatar">FB</div>
         </header>
 
@@ -139,14 +231,14 @@ export default function Home() {
 
           <div className="primary-grid">
             <section className="panel assumptions-panel" id="assumptions">
-              <div className="panel-heading"><div><p className="eyebrow">LIVE MODEL</p><h2>Assumption controls</h2></div><button className="text-button" onClick={() => setShowAssumptions((value) => !value)}>{showAssumptions ? "Collapse" : "Expand"}</button></div>
-              {showAssumptions && <div className="slider-stack">
+              <div className="panel-heading"><div><p className="eyebrow">LIVE MODEL</p><h2>Assumption controls</h2></div></div>
+              <div className="slider-stack">
                 <Slider label="Mature monthly revenue" value={inputs.revenue} min={4} max={14} step={0.5} suffix="₹L" onChange={(value) => update("revenue", value)} />
                 <Slider label="Initial outlet investment" value={inputs.capex} min={10} max={40} step={1} suffix="₹L" onChange={(value) => update("capex", value)} />
                 <Slider label="COGS" value={inputs.cogs} min={24} max={42} step={1} suffix="%" onChange={(value) => update("cogs", value)} />
                 <Slider label="Monthly rent" value={inputs.rent} min={0.4} max={2} step={0.1} suffix="₹L" onChange={(value) => update("rent", value)} />
                 <Slider label="Franchise royalty" value={inputs.royalty} min={0} max={12} step={0.5} suffix="%" onChange={(value) => update("royalty", value)} />
-              </div>}
+              </div>
               <div className="formula-note"><span>Formula</span> EBITDA = Revenue − variable costs − ₹{result.fixed.toFixed(2)}L fixed monthly costs</div>
             </section>
 
